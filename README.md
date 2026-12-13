@@ -1,15 +1,24 @@
 # Crypto 5-Min Paper Terminal
 
-## Render
+## Render deployment
 Create a **Web Service** from this repository.
 
 - Build Command: `pip install -r requirements.txt`
 - Start Command: `streamlit run app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true`
 
-No Polymarket wallet private key or CLOB API credentials are required. Live trading is not implemented and no real orders are sent.
+## Included scope
+- Assets: BTC, ETH, SOL.
+- Paper Trading is the only implemented trading mode.
+- Live is shown separately as a future mode; it is not connected and cannot submit real orders.
+- Existing EMA(9/21), MACD, RSI(14), and short-momentum signal logic is retained.
+- Public Coinbase candles are used for market data.
+- No wallet private key or Polymarket API credentials are required.
 
-Market data is fetched from the public Coinbase Exchange candles endpoint. Signals use EMA(9/21), MACD, RSI(14), and short momentum on resampled 5-minute candles.
+Paper PnL uses the original illustrative assumption: +80% of stake for a win and -100% for a loss. This is not a real Polymarket quote or expected return.
 
-Paper PnL is illustrative: a win adds 80% of stake and a loss subtracts 100%. This is a fixed simulator assumption, not an actual Polymarket quote or expected return.
+## Persistent history on Render
+Attach a Persistent Disk mounted at `/var/data`, then add this environment variable:
 
-For persistence across Render deploys/restarts, attach a Persistent Disk and set the app's `DB_PATH` to a path on that disk (edit `app.py`, default `paper_trades.db`).
+`DB_PATH=/var/data/paper_trades.db`
+
+Without a persistent disk, the SQLite trade history may be lost when the service restarts or redeploys.

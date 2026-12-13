@@ -6,13 +6,14 @@ Market data: public Coinbase candles. Signals are technical estimates, not guara
 import sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
+import os
 
 import pandas as pd
 import requests
 import streamlit as st
 
 APP_TITLE = "Crypto 5-Min Paper Terminal"
-DB_PATH = Path("paper_trades.db")
+DB_PATH = Path(os.environ.get("DB_PATH", "paper_trades.db"))
 ASSETS = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
 COINBASE_URL = "https://api.exchange.coinbase.com/products/{product}/candles"
 REFRESH_SECONDS = 15
@@ -67,7 +68,7 @@ def indicators(df):
     delta = c.diff()
     gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
-    rs = gain / loss.replace(0, pd.NA)
+    rs = gain / loss.replace(0, float("nan"))
     rsi = 100 - (100 / (1 + rs))
     macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
     signal = macd.ewm(span=9, adjust=False).mean()
@@ -76,7 +77,7 @@ def indicators(df):
     score += 1 if ema_fast.iloc[-1] > ema_slow.iloc[-1] else -1
     score += 1 if macd.iloc[-1] > signal.iloc[-1] else -1
     score += 1 if mom > 0 else (-1 if mom < 0 else 0)
-    rv = float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else 50.0
+    rv = float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else (100.0 if float(loss.iloc[-1]) == 0 and float(gain.iloc[-1]) > 0 else 50.0)
     # Avoid blindly buying overbought/oversold extremes.
     if rv >= 75: score -= 1
     elif rv <= 25: score += 1
@@ -121,7 +122,12 @@ def open_paper_trade(asset, direction, price, confidence, stake):
     con.close()
 
 st.title("📈 Crypto 5-Min Paper Terminal")
-st.caption("BTC · ETH · SOL | Сигнали на основі публічних Coinbase даних | Лише Paper Trading")
+st.caption("BTC · ETH · SOL | Сигнали на основі публічних Coinbase даних")
+mode = st.radio("Режим роботи", ["Paper Trading", "Live (майбутнє оновлення)"],
+                 horizontal=True, help="Зараз доступний лише Paper Trading. Live не реалізований і не надсилає ордери.")
+if mode != "Paper Trading":
+    st.warning("Live Trading поки не підключений. Реальні ордери не надсилаються. Перемкнись на Paper Trading.")
+
 with st.sidebar:
     st.header("Налаштування")
     selected = st.multiselect("Монети", list(ASSETS), default=["BTC","ETH","SOL"])
@@ -129,7 +135,7 @@ with st.sidebar:
                             value=1.0, step=1.0)
     min_conf = st.slider("Мінімальна впевненість для Paper-входу", 50, 95, 72)
     auto_paper = st.toggle("Автоматично записувати Paper-угоди", value=False)
-    st.info("Live trading вимкнений. Приватний ключ, API secret і passphrase не потрібні.")
+    st.info("Paper Trading активний. Live-торгівля відокремлена та поки не реалізована. Приватний ключ, API secret і passphrase не потрібні.")
     st.caption("Умовна виплата: +80% при виграші / −100% при програші. Це припущення симулятора, не реальна ціна контракту.")
 
 if "last_refresh" not in st.session_state:
@@ -152,7 +158,7 @@ prices = {a: v["price"] for a,v in data.items()}
 if prices:
     settle_trades(prices)
 
-if auto_paper:
+if auto_paper and mode == "Paper Trading":
     for asset, v in data.items():
         if v["direction"] in ("UP","DOWN") and v["confidence"] >= min_conf:
             open_paper_trade(asset, v["direction"], v["price"], v["confidence"], stake)
@@ -197,7 +203,7 @@ else:
     st.download_button("Завантажити журнал CSV", csv, "paper_trades.csv", "text/csv")
 
 st.caption("Модель є технічним індикатором для експерименту, не гарантує напрямок ціни. Історія зберігається у SQLite у файловій системі сервісу.")
-st.caption("Для Render: додай Persistent Disk, якщо хочеш зберігати SQLite між перезапусками/деплоями.")
+st.caption("Для Render: додай Persistent Disk і задай DB_PATH=/var/data/paper_trades.db, щоб зберігати SQLite між перезапусками/деплоями.")
 
 # Periodic refresh
 st.markdown(f"<meta http-equiv='refresh' content='{REFRESH_SECONDS}'>", unsafe_allow_html=True)
