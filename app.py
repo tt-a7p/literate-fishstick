@@ -16,7 +16,6 @@ APP_TITLE = "Crypto 5-Min Paper Terminal"
 DB_PATH = Path(os.environ.get("DB_PATH", "paper_trades.db"))
 ASSETS = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
 COINBASE_URL = "https://api.exchange.coinbase.com/products/{product}/candles"
-REFRESH_SECONDS = 15
 ROUND_SECONDS = 300
 
 st.set_page_config(page_title=APP_TITLE, page_icon="📈", layout="wide")
@@ -205,5 +204,3 @@ else:
 st.caption("Модель є технічним індикатором для експерименту, не гарантує напрямок ціни. Історія зберігається у SQLite у файловій системі сервісу.")
 st.caption("Для Render: додай Persistent Disk і задай DB_PATH=/var/data/paper_trades.db, щоб зберігати SQLite між перезапусками/деплоями.")
 
-# Periodic refresh
-st.markdown(f"<meta http-equiv='refresh' content='{REFRESH_SECONDS}'>", unsafe_allow_html=True)
