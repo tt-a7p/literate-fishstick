@@ -37,6 +37,13 @@ def db():
         stake REAL NOT NULL, confidence REAL NOT NULL, status TEXT NOT NULL,
         exit_price REAL, pnl REAL
     )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS signal_snapshots (
+        asset TEXT NOT NULL, window_start INTEGER NOT NULL,
+        direction TEXT NOT NULL, confidence REAL NOT NULL,
+        rsi REAL NOT NULL, ema9 REAL NOT NULL, ema21 REAL NOT NULL,
+        signal_price REAL NOT NULL,
+        PRIMARY KEY(asset, window_start)
+    )""")
     con.commit()
     return con
 
@@ -89,6 +96,27 @@ def indicators(df):
         "macd": float(macd.iloc[-1]), "bars": bars
     }
 
+def lock_signal_for_window(asset, values):
+    """Persist the first forecast for each asset in each 5-minute window."""
+    now = int(time.time())
+    window = now - (now % ROUND_SECONDS)
+    con = db()
+    con.execute("""INSERT OR IGNORE INTO signal_snapshots
+        (asset,window_start,direction,confidence,rsi,ema9,ema21,signal_price)
+        VALUES (?,?,?,?,?,?,?,?)""",
+        (asset, window, values["direction"], values["confidence"],
+         values["rsi"], values["ema9"], values["ema21"], values["price"]))
+    row = con.execute("""SELECT direction,confidence,rsi,ema9,ema21,signal_price
+        FROM signal_snapshots WHERE asset=? AND window_start=?""",
+        (asset, window)).fetchone()
+    con.commit()
+    con.close()
+    locked = dict(zip(("direction","confidence","rsi","ema9","ema21","signal_price"), row))
+    locked["price"] = values["price"]
+    locked["bars"] = values.get("bars")
+    return locked
+
+
 def settle_trades(prices):
     now = int(time.time())
     con = db()
@@ -121,7 +149,7 @@ def open_paper_trade(asset, direction, price, confidence, stake):
     con.close()
 
 st.title("📈 Crypto 5-Min Paper Terminal")
-st.caption("BTC · ETH · SOL | Сигнали на основі публічних Coinbase даних")
+st.caption("BTC · ETH · SOL | прогноз фіксується на кожні 5 хвилин")
 mode = st.radio("Режим роботи", ["Paper Trading", "Live (майбутнє оновлення)"],
                  horizontal=True, help="Зараз доступний лише Paper Trading. Live не реалізований і не надсилає ордери.")
 if mode != "Paper Trading":
@@ -149,7 +177,8 @@ errors = {}
 for asset in selected:
     try:
         df = get_candles(ASSETS[asset])
-        data[asset] = indicators(df)
+        calculated = indicators(df)
+        data[asset] = lock_signal_for_window(asset, calculated)
     except Exception as e:
         errors[asset] = str(e)
 
@@ -168,7 +197,7 @@ for i, asset in enumerate(selected):
         if asset in data:
             v = data[asset]
             st.metric(asset, f"${v['price']:,.4f}", v["direction"])
-            st.write(f"**Сигнал:** {v['direction']}")
+            st.write(f"**Зафіксований прогноз на цей 5-хвилинний інтервал:** {v['direction']}")
             st.write(f"**Впевненість моделі:** {v['confidence']:.0f}%")
             st.write(f"RSI: {v['rsi']:.1f}")
             st.write(f"EMA 9 / 21: {v['ema9']:.4f} / {v['ema21']:.4f}")
@@ -178,6 +207,20 @@ for i, asset in enumerate(selected):
             if asset in errors: st.error(errors[asset])
 
 st.divider()
+st.subheader("Графік ціни та EMA")
+chart_assets = [asset for asset in selected if asset in data and data[asset].get("bars") is not None]
+if chart_assets:
+    chart_asset = st.selectbox("Монета для графіка", chart_assets, key="chart_asset")
+    chart_bars = data[chart_asset]["bars"].tail(48).copy()
+    chart_df = pd.DataFrame(index=chart_bars.index)
+    chart_df["Ціна"] = chart_bars["close"]
+    chart_df["EMA 9"] = chart_bars["close"].ewm(span=9, adjust=False).mean()
+    chart_df["EMA 21"] = chart_bars["close"].ewm(span=21, adjust=False).mean()
+    st.line_chart(chart_df, use_container_width=True)
+    st.caption("Показано останні 48 п'ятихвилинних свічок Coinbase. Це графік базової ціни, не ціни контракту Polymarket.")
+else:
+    st.info("Графік з'явиться, коли завантажаться ринкові дані.")
+
 con = db()
 trades = pd.read_sql_query("SELECT * FROM trades ORDER BY id DESC", con)
 con.close()
@@ -201,6 +244,6 @@ else:
     csv = trades.to_csv(index=False).encode("utf-8")
     st.download_button("Завантажити журнал CSV", csv, "paper_trades.csv", "text/csv")
 
-st.caption("Модель є технічним індикатором для експерименту, не гарантує напрямок ціни. Історія зберігається у SQLite у файловій системі сервісу.")
+st.caption("Прогноз фіксується один раз для кожної монети на поточний 5-хвилинний інтервал і не змінюється до наступного інтервалу. Ціна продовжує оновлюватися. Модель є технічним індикатором для експерименту й не гарантує напрямок ціни. Знімки прогнозів та історія угод зберігаються у SQLite.")
 st.caption("Для Render: додай Persistent Disk і задай DB_PATH=/var/data/paper_trades.db, щоб зберігати SQLite між перезапусками/деплоями.")
 
